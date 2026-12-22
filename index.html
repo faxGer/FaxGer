@@ -1,7 +1,9 @@
+<!-- index.html (for github) - ei file github e google app script er build kora site ke load kore -->
 <!DOCTYPE html>
 <html lang="en" translate="no">
 <head>
     <meta charset="UTF-8">
+    <base href="/">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="google" content="notranslate">
     <meta http-equiv="Content-Language" content="en">
@@ -687,7 +689,7 @@
         'use strict';
 
         // ===================== Settings =====================
-        var BASE_URL = "https://script.google.com/macros/s/AKfycbwkNahIUsuq3IbWdEiZ0Cy4RJzy3hU2YlJ-pNpK2g9LToH9POo3tnbv4o6llt5m5NF9/exec";
+        var BASE_URL = "https://script.google.com/macros/s/AKfycbxrug7uWQ1sC4QoH1tiWQL0cAhSne6buuCT_NrVIuXbPn2idVGLTQVDDdHK2Z-9Kyc/exec";
         var LOGO_ID = "1wuovCUooF2nOBUhbe_P23K1-xeldjw7a";
         var APP_SENDS_READY = false;  // মূল app এ "app_ready" কোড বসালে true করুন (সবচেয়ে ভালো)
         var SHELL_WAIT = 3500;        // APP_SENDS_READY=false হলে: iframe লোডের এতক্ষণ পর loader সরবে (ms)
@@ -721,6 +723,67 @@
             runId = 0, startAt = Date.now(), shellTimer = null, slowTimer = null,
             progTimer = null, prog = 0, stageIdx = -1,
             curPage = -1, reached = 0, lockUntil = 0;
+
+                // ===================== Deep Link: URL <-> App =====================
+        var URL_PARAMS = ['tn', 'destination', 'weight', 'package', 'service'];
+        var PAGE_RE = /^[A-Za-z0-9._-]{1,40}$/;
+        var appWin = null;   // ভেতরের অ্যাপের window (প্রথম url_update এলে ধরা পড়ে)
+
+        function parseLoc() {
+            var seg = (location.pathname || '/').replace(/^\/+|\/+$/g, '');
+            var page = '';
+            if (seg && PAGE_RE.test(seg) && !/^(index|404)\.html$/i.test(seg)) page = seg.toLowerCase();
+            var sp = new URLSearchParams(location.search), params = {};
+            URL_PARAMS.forEach(function (k) {
+                var v = sp.get(k);
+                if (v !== null && String(v).trim() !== '') params[k] = String(v).trim().slice(0, 80);
+            });
+            return { page: page, params: params };
+        }
+        function makeUrl(page, params) {
+            var p = String(page || '').toLowerCase();
+            var path = (!p || p === 'home1') ? '/' : '/' + p;
+            var qs = [];
+            URL_PARAMS.forEach(function (k) {
+                if (params && params[k] !== undefined && params[k] !== null && String(params[k]) !== '') {
+                    qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(params[k]).slice(0, 80)));
+                }
+            });
+            return path + (qs.length ? '?' + qs.join('&') : '');
+        }
+        function deepQuery() {
+            var d = parseLoc(), q = '';
+            if (d.page) q += '&page=' + encodeURIComponent(d.page);
+            URL_PARAMS.forEach(function (k) { if (d.params[k]) q += '&' + k + '=' + encodeURIComponent(d.params[k]); });
+            return q;
+        }
+        function applyUrlUpdate(page, params) {
+            page = String(page || '');
+            if (page && !PAGE_RE.test(page)) return;
+            var next = makeUrl(page, params), cur = location.pathname + location.search;
+            if (next === cur) return;
+            try {
+                var samePath = next.split('?')[0] === location.pathname;
+                if (samePath) history.replaceState(null, '', next); else history.pushState(null, '', next);
+            } catch (e) {}
+        }
+
+        // শুরুতেই ঠিকানা পরিষ্কার করা (/track/ → /track, অচেনা প্যারামিটার বাদ)
+        (function () {
+            try {
+                var d = parseLoc(), clean = makeUrl(d.page, d.params);
+                if (clean !== location.pathname + location.search) history.replaceState(null, '', clean);
+            } catch (e) {}
+        })();
+
+        // Back / Forward বোতাম
+        window.addEventListener('popstate', function () {
+            var d = parseLoc();
+            if (appWin) {
+                try { appWin.postMessage({ action: 'navigate', page: d.page, params: d.params }, '*'); return; } catch (e) {}
+            }
+            load();
+        });
 
         // ===================== Loader helpers =====================
         function setStatus(t, color) {
@@ -799,7 +862,8 @@
                 render();
             }, 120);
             slowTimer = setTimeout(showSlow, SLOW_AFTER);
-            iframe.src = BASE_URL + (BASE_URL.indexOf('?') > -1 ? '&' : '?') + '_nc=' + Date.now();
+            appWin = null;
+            iframe.src = BASE_URL + (BASE_URL.indexOf('?') > -1 ? '&' : '?') + '_nc=' + Date.now() + deepQuery();
         }
 
         // 4টা bar এর যেকোনোটা চাপলে সেই page দেখাবে
@@ -838,6 +902,10 @@
             if (!data || typeof data !== 'object') return;
             if (data.action === 'app_ready') showApp();
             if (data.action === 'sync_complete' && !shown) setStatus('Data synced safely');
+            if (data.action === 'url_update') {
+                appWin = event.source;
+                applyUrlUpdate(data.page, data.params);
+            }
         });
 
         retryBtn.addEventListener('click', load);
@@ -954,8 +1022,8 @@
         }
         function buildManifest(i192, i512, iMask) {
             if (!/^https?:$/.test(location.protocol)) return;
-            var start = location.origin + location.pathname;
-            var scope = location.origin + location.pathname.replace(/[^\/]*$/, '');
+            var start = location.origin + '/';
+            var scope = location.origin + '/';
             var m = {
                 id: start, name: 'FaxGer Express', short_name: 'FaxGer', description: 'FaxGer Global Logistics',
                 lang: 'en', dir: 'ltr', start_url: start, scope: scope, display: 'standalone',
